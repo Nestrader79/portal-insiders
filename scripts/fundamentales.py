@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from comun import DATOS, Cliente, ahora_iso, guardar, leer, log
 
 CARPETA = DATOS / "emp"
-VERSION_FICHA = 3        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
+VERSION_FICHA = 4        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
 CRITERIOS = json.loads((DATOS.parent / "criterios.json").read_text(encoding="utf-8"))
 REFRESCO_DIAS = 7        # cada cuántos días se vuelven a bajar los estados financieros
 MAX_SEC_POR_CORRIDA = 1500
@@ -42,6 +42,8 @@ FLUJOS = {  # conceptos de periodo (se suman en el año)
     "shw": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"],
     "da": ["DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet",
            "DepreciationAndAmortization", "Depreciation"],
+    "pti": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
     "int": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense",
             "InterestPaidNet"],
 }
@@ -232,7 +234,7 @@ def extraer(facts):
     a = {k: [anual[k].get(f) for f in fines] for k in FLUJOS if k != "cogs"}
     t, t_fin = {}, None
     a["shw"], a["eps"] = ajustar_splits(a["shw"], a["eps"])
-    for k in ("rev", "gp", "oi", "ni", "ocf", "capex", "sbc", "div", "rec", "eps", "da", "int"):
+    for k in ("rev", "gp", "oi", "ni", "ocf", "capex", "sbc", "div", "rec", "eps", "da", "int", "pti"):
         v, fin = ttm(gaap, FLUJOS[k], anual[k])
         t[k] = v
         if k == "rev" and fin:
@@ -306,10 +308,30 @@ def rd(x):
     return x
 
 
+def es_financiera(f):
+    return (f.get("sector") or "") == "Finance" or any(x in (f.get("ind") or "").lower() for x in ("bank", "insurance"))
+
+
+def ebit(oi, pti, intereses, financiera):
+    """EBIT = utilidad operativa; si la empresa no la reporta (Lilly, Merck, IBM, Chevron...), utilidad antes de
+    impuestos + intereses (la definición del Excel). En bancos y aseguradoras no se aproxima."""
+    if oi is not None or financiera or pti is None:
+        return oi
+    return pti + (intereses or 0)
+
+
+def ebit_anual(f):
+    a, fin = f.get("a", {}), es_financiera(f)
+    oi, pti, it = a.get("oi") or [], a.get("pti") or [], a.get("int") or []
+    n = max(len(oi), len(pti))
+    g = lambda l, i: l[i] if i < len(l) else None
+    return [ebit(g(oi, i), g(pti, i), g(it, i), fin) for i in range(n)]
+
+
 def roic_anual(f):
     """ROIC de cada año fiscal y cuántos años superó el 15%."""
     a, b = f.get("a", {}), f.get("b") or {}
-    oi, eq, de, ca = a.get("oi") or [], b.get("eq") or [], b.get("deuda") or [], b.get("cash") or []
+    oi, eq, de, ca = ebit_anual(f), b.get("eq") or [], b.get("deuda") or [], b.get("cash") or []
     serie, ok, tot = [], 0, 0
     intereses = a.get("int") or []
     for i, o in enumerate(oi):
@@ -334,7 +356,8 @@ def roic_anual(f):
 
 def metricas(f, r):
     t, b, a = f.get("ttm", {}), f.get("bal", {}), f.get("a", {})
-    rev, ni, oi, gp = t.get("rev"), t.get("ni"), t.get("oi"), t.get("gp")
+    rev, ni, gp = t.get("rev"), t.get("ni"), t.get("gp")
+    oi = ebit(t.get("oi"), t.get("pti"), t.get("int"), es_financiera(f))
     fcf = (t.get("ocf") or 0) - (t.get("capex") or 0) if t.get("ocf") is not None else None
     da = t.get("da")
     ebitda = oi + da if oi is not None and da is not None else None

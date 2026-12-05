@@ -126,7 +126,7 @@ async function analizar(tk) {
       <div><h3>Flujo de caja libre</h3>${barras(fcfSerie(f), años, { color: "var(--ambar)" })}</div>
       <div><h3>Márgenes</h3>${lineas([
         { n: "Bruto", c: "var(--azul)", v: (f.a.rev || []).map((r, i) => (r && f.a.gp?.[i] != null ? f.a.gp[i] / r : null)) },
-        { n: "Operativo", c: "var(--verde)", v: (f.a.rev || []).map((r, i) => (r && f.a.oi?.[i] != null ? f.a.oi[i] / r : null)) },
+        { n: "Operativo", c: "var(--verde)", v: (() => { const eb = ebitAnual(f); return (f.a.rev || []).map((r, i) => (r && eb[i] != null ? eb[i] / r : null)); })() },
         { n: "Flujo libre", c: "var(--ambar)", v: (f.a.rev || []).map((r, i) => { const x = fcfSerie(f)[i]; return r && x != null ? x / r : null; }) },
       ], años)}</div>
     </div>

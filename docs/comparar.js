@@ -106,6 +106,12 @@ function tira(c, puntos, ref) {
     <line x1="${pad}" x2="${W - pad}" y1="${yc}" y2="${yc}" stroke="var(--linea)"/>${refM}${puntos.filter((p) => p.v != null).map((p) => marca(p.v, p.c, p.t)).join("")}</svg>`;
 }
 
+// EBIT de cada año: utilidad operativa o, si no la reporta, utilidad antes de impuestos + intereses (igual que fundamentales.py)
+function ebitAnual(f) {
+  const a = f.a || {}, fin = f.sector === "Finance" || /bank|insurance/i.test(f.ind || "");
+  const n = Math.max((a.oi || []).length, (a.pti || []).length);
+  return Array.from({ length: n }, (_, i) => a.oi?.[i] ?? (fin || a.pti?.[i] == null ? null : a.pti[i] + (a.int?.[i] || 0)));
+}
 function pasoBonito(r) { const p = Math.pow(10, Math.floor(Math.log10(r || 1))), n = r / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
 function historia(fs, tipo) {
   const defs = {
@@ -113,7 +119,7 @@ function historia(fs, tipo) {
     eps: { n: "BPA (año inicial = 100)", base: true, f: (f) => f.a?.eps },
     mn: { n: "Margen neto", meta: 0.10, f: (f) => (f.a?.rev || []).map((r, i) => (r > 0 && f.a.ni?.[i] != null ? f.a.ni[i] / r : null)) },
     mfcf: { n: "Margen de flujo libre", f: (f) => (f.a?.rev || []).map((r, i) => { const o = f.a.ocf?.[i]; return r > 0 && o != null ? (o - (f.a.capex?.[i] || 0)) / r : null; }) },
-    roic: { n: "ROIC", meta: 0.15, f: (f) => (f.a?.oi || []).map((o, i) => { const e = f.b?.eq?.[i]; if (o == null || e == null || (f.b.deuda?.[i] == null && (f.a.int?.[i] || 0) > 0)) return null; const cap = e + (f.b.deuda?.[i] || 0) - (f.b.cash?.[i] || 0); return cap > 0 ? (o * 0.79) / cap : null; }) },
+    roic: { n: "ROIC", meta: 0.15, f: (f) => ebitAnual(f).map((o, i) => { const e = f.b?.eq?.[i]; if (o == null || e == null || (f.b.deuda?.[i] == null && (f.a.int?.[i] || 0) > 0)) return null; const cap = e + (f.b.deuda?.[i] || 0) - (f.b.cash?.[i] || 0); return cap > 0 ? (o * 0.79) / cap : null; }) },
     acc: { n: "Acciones en circulación (año inicial = 100)", base: true, f: (f) => f.a?.shw },
   };
   const d = defs[tipo];
