@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from comun import DATOS, Cliente, ahora_iso, guardar, leer, log
 
 CARPETA = DATOS / "emp"
-VERSION_FICHA = 5        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
+VERSION_FICHA = 6        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
 CRITERIOS = json.loads((DATOS.parent / "criterios.json").read_text(encoding="utf-8"))
 REFRESCO_DIAS = 7        # cada cuántos días se vuelven a bajar los estados financieros
 MAX_SEC_POR_CORRIDA = 1500
@@ -91,7 +91,10 @@ def _unidades(hecho):
     return u.get("USD") or u.get("USD/shares") or u.get("shares") or []
 
 
-def serie_anual(gaap, nombres):
+MAYOR = {"capex"}  # conceptos con etiquetas parciales (EOG: PP&E general + petróleo y gas): gana la mayor
+
+
+def serie_anual(gaap, nombres, mayor=False):
     """{fecha_fin_año: valor} combinando varios conceptos (las empresas cambian de etiqueta con los años)."""
     out = {}
     for nombre in nombres:
@@ -109,7 +112,10 @@ def serie_anual(gaap, nombres):
             if prev is None or it.get("filed", "") > prev.get("filed", ""):
                 mejor[it["end"]] = it
         for fin, it in mejor.items():
-            out.setdefault(fin, it["val"])
+            if mayor and fin in out:
+                out[fin] = max(out[fin], it["val"])
+            else:
+                out.setdefault(fin, it["val"])
     return out
 
 
@@ -120,6 +126,8 @@ def ttm(gaap, nombres, anual):
     fin_fy = max(anual)
     base = anual[fin_fy]
     e = _d(fin_fy)
+    # primero la etiqueta que dio el valor del último año (así el acumulado del año en curso es comparable)
+    nombres = sorted(nombres, key=lambda n: serie_anual(gaap, [n]).get(fin_fy) != base)
     for nombre in nombres:
         h = gaap.get(nombre)
         if not h:
@@ -233,7 +241,7 @@ def extraer(facts):
     gaap = facts.get("facts", {}).get("us-gaap", {})
     if not gaap:
         return None  # empresas extranjeras (IFRS / 20-F) no tienen us-gaap
-    anual = {k: serie_anual(gaap, v) for k, v in FLUJOS.items()}
+    anual = {k: serie_anual(gaap, v, k in MAYOR) for k, v in FLUJOS.items()}
     if not anual["gp"] and anual["rev"] and anual["cogs"]:
         anual["gp"] = {f: anual["rev"][f] - anual["cogs"][f] for f in anual["rev"] if f in anual["cogs"]}
     fines = sorted(set(anual["rev"]) | set(anual["ni"]) | set(anual["ocf"]))[-11:]
