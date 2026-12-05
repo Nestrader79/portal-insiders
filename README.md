@@ -7,7 +7,7 @@ Portal gratuito con datos públicos de EE. UU.:
 - **Retail**: acciones más mencionadas en Reddit (ApeWisdom).
 - **Ventas en corto**: volumen diario en corto de FINRA.
 - **Analizar empresa**: qué negocio es (ventas, márgenes, ROIC, deuda, dilución, 10 años de historia) y qué futuro exige su precio (DCF inverso, escenario propio, valor intrínseco, retorno esperado frente al bono a 10 años y notas de analistas).
-- **Comparar**: hasta 5 empresas frente a los coeficientes ideales de `docs/criterios.json` (PER, márgenes, ROE, ROIC, deuda neta/EBITDA, cobertura de intereses, dilución, etc.) y frente a la mediana de su sector o industria: puntaje de 0 a 100 por categoría (gráfico de radar), tabla con ✓/≈/✗ por coeficiente e historia de 10 años. Incluye **Ranking** de todo el universo por puntaje, **Sectores** (medianas) y **Mis criterios** (los valores ideales y sus fórmulas).
+- **Comparar**: hasta 5 empresas frente a los coeficientes ideales de `docs/criterios.json` (PER, márgenes, ROE, ROIC, deuda neta/EBITDA, cobertura de intereses, dilución, etc.) y frente a la mediana de su sector o industria: puntaje de 0 a 100 por categoría (gráfico de radar), tabla con ✓/≈/✗ por coeficiente e historia de 10 años. Incluye **Ranking** de todo el universo por puntaje, **Sectores** (medianas) y **Mis criterios** (los valores ideales y sus fórmulas). Si una empresa no reporta la utilidad operativa, el EBIT se calcula como utilidad antes de impuestos + intereses; si no reporta su deuda con etiquetas estándar (GM, Ford, Caterpillar), la deuda queda como desconocida en vez de cero.
   Cubre el S&P 500 y las acciones del radar. Estados financieros: SEC XBRL; precios: Nasdaq; bono: FRED.
 
 Se actualiza cuando presionas un botón en GitHub y se publica gratis en GitHub Pages.
