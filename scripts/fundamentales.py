@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from comun import DATOS, Cliente, ahora_iso, guardar, leer, log
 
 CARPETA = DATOS / "emp"
-VERSION_FICHA = 4        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
+VERSION_FICHA = 5        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
 CRITERIOS = json.loads((DATOS.parent / "criterios.json").read_text(encoding="utf-8"))
 REFRESCO_DIAS = 7        # cada cuántos días se vuelven a bajar los estados financieros
 MAX_SEC_POR_CORRIDA = 1500
@@ -34,9 +34,15 @@ FLUJOS = {  # conceptos de periodo (se suman en el año)
     "ni": ["NetIncomeLoss", "ProfitLoss"],
     "ocf": ["NetCashProvidedByUsedInOperatingActivities",
             "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
-    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
+    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
+              "PaymentsToAcquireOtherPropertyPlantAndEquipment",            # Lilly
+              "PaymentsToAcquireOilAndGasPropertyAndEquipment",              # petroleras
+              "PaymentsToExploreAndDevelopOilAndGasProperties",
+              "PaymentsForConstructionInProcess",                            # eléctricas
+              "PaymentsForCapitalImprovements", "PaymentsToDevelopRealEstateAssets"],  # REIT
     "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
-    "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"],
+    "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends",
+            "DividendsCommonStockCash"],  # Pfizer, J&J, Colgate...
     "rec": ["PaymentsForRepurchaseOfCommonStock"],
     "eps": ["EarningsPerShareDiluted", "EarningsPerShareBasic"],
     "shw": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"],
