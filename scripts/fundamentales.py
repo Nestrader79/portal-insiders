@@ -16,10 +16,10 @@ from datetime import date, datetime, timedelta
 from comun import DATOS, Cliente, ahora_iso, guardar, leer, log
 
 CARPETA = DATOS / "emp"
-VERSION_FICHA = 2        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
+VERSION_FICHA = 3        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
 CRITERIOS = json.loads((DATOS.parent / "criterios.json").read_text(encoding="utf-8"))
 REFRESCO_DIAS = 7        # cada cuántos días se vuelven a bajar los estados financieros
-MAX_SEC_POR_CORRIDA = 900
+MAX_SEC_POR_CORRIDA = 1500
 SP500_CSV = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 NASDAQ_SCREENER = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&download=true"
 FRED_10Y = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10"
@@ -58,13 +58,16 @@ SALDOS = {  # conceptos de saldo (a una fecha)
 }
 ANUAL = ("10-K", "10-K/A", "10-KT", "10-KT/A")
 # Deuda: las empresas usan etiquetas distintas; se calculan varios totales posibles y se toma el mayor.
-DEUDA_TOTAL = ["LongTermDebt", "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount"]
-DEUDA_LARGO = ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermNotesPayable",
+DEUDA_TOTAL = ["LongTermDebt", "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount",
+               "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtAndCapitalLeaseObligations",
+               "NotesPayable"]
+DEUDA_PARTES = ["SeniorNotes", "SecuredDebt", "UnsecuredDebt", "OtherNotesPayable"]  # REIT: se suman
+DEUDA_LARGO = ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermNotesAndLoans", "LongTermNotesPayable",
                "SeniorLongTermNotes", "ConvertibleDebtNoncurrent", "ConvertibleNotesPayable", "OtherLongTermDebtNoncurrent"]
 DEUDA_CORRIENTE = ["LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent",
                    "ConvertibleNotesPayableCurrent"]
 PRESTAMOS_CORTO = ["ShortTermBorrowings", "CommercialPaper"]
-ETIQUETAS_DEUDA = DEUDA_TOTAL + DEUDA_LARGO + DEUDA_CORRIENTE + PRESTAMOS_CORTO + ["DebtCurrent"]
+ETIQUETAS_DEUDA = DEUDA_TOTAL + DEUDA_PARTES + DEUDA_LARGO + DEUDA_CORRIENTE + PRESTAMOS_CORTO + ["DebtCurrent"]
 
 
 def norm(tk):
@@ -162,7 +165,10 @@ def saldos_en(idx, fecha):
         # DebtCurrent ya incluye préstamos de corto plazo y la porción corriente de la deuda larga
         totales.append((largo or 0) + (dc if dc is not None else (corr or 0) + corto))
     totales += [v(t) for t in DEUDA_TOTAL[1:] if v(t) is not None]
-    s["deuda"] = max(totales)
+    if any(v(t) is not None for t in DEUDA_PARTES):
+        totales.append(sum(v(t) or 0 for t in DEUDA_PARTES))
+    # sin ninguna etiqueta de deuda: None (desconocida). metricas() la trata como 0 solo si no paga intereses
+    s["deuda"] = max(totales) if any(v(t) is not None for t in ETIQUETAS_DEUDA) else None
     s["cash_total"] = (s["cash"] or 0) + (s["sti"] or 0) if s["cash"] is not None or s["sti"] is not None else None
     return s
 
@@ -305,9 +311,11 @@ def roic_anual(f):
     a, b = f.get("a", {}), f.get("b") or {}
     oi, eq, de, ca = a.get("oi") or [], b.get("eq") or [], b.get("deuda") or [], b.get("cash") or []
     serie, ok, tot = [], 0, 0
+    intereses = a.get("int") or []
     for i, o in enumerate(oi):
         e = eq[i] if i < len(eq) else None
-        if o is None or e is None:
+        deuda_desc = (de[i] if i < len(de) else None) is None and ((intereses[i] if i < len(intereses) else 0) or 0) > 0
+        if o is None or e is None or deuda_desc:
             serie.append(None)
             continue
         cap = e + ((de[i] if i < len(de) else 0) or 0) - ((ca[i] if i < len(ca) else 0) or 0)
@@ -331,10 +339,12 @@ def metricas(f, r):
     da = t.get("da")
     ebitda = oi + da if oi is not None and da is not None else None
     mcap = f.get("mcap")
+    # deuda desconocida: la empresa paga intereses pero no usa etiquetas estándar de deuda (ej. GM, Ford, Caterpillar)
+    deuda_desc = b.get("deuda") is None and (t.get("int") or 0) > 0
     deuda, caja = b.get("deuda") or 0, b.get("cash") or 0
-    dn = deuda - caja
-    ev = mcap + dn if mcap else None
-    cap_inv = (b.get("eq") or 0) + deuda - caja
+    dn = None if deuda_desc else deuda - caja
+    ev = mcap + dn if mcap and dn is not None else None
+    cap_inv = None if deuda_desc else (b.get("eq") or 0) + deuda - caja
     neg = []
 
     def div(x, y):
@@ -357,12 +367,12 @@ def metricas(f, r):
     intr = t.get("int")
     if intr and intr > 0:
         cobertura = oi / intr if oi is not None else None
-    elif b.get("assets") and deuda <= 0.01 * b["assets"]:
+    elif b.get("assets") and not deuda_desc and deuda <= 0.01 * b["assets"]:
         cobertura = SIN_DEUDA
     else:
         cobertura = None
 
-    if ebitda is None:
+    if ebitda is None or dn is None:
         dn_ebitda = None
     elif ebitda > 0:
         dn_ebitda = dn / ebitda
@@ -387,14 +397,14 @@ def metricas(f, r):
     m = {
         "mb": div(gp, rev), "mo": div(oi, rev), "mn": div(ni, rev), "mfcf": div(fcf, rev),
         "roe": pos(ni, b.get("eq"), "roe"),
-        "roic": oi * 0.79 / cap_inv if oi is not None and cap_inv > 0 else None,
+        "roic": oi * 0.79 / cap_inv if oi is not None and cap_inv and cap_inv > 0 else None,
         "roce": pos(oi, b["assets"] - cl, "roce") if b.get("assets") and cl is not None else None,
         "c_rev5": c_rev5, "c_rev10": cagr(a.get("rev", []), 10),
         "c_fcf5": cagr(fcf_a, 5), "c_eps5": c_eps5, "c_eps10": cagr(eps, 10),
         "eps_vs_rev": c_eps5 - c_rev5 if c_eps5 is not None and c_rev5 is not None else None,
         "dil": cagr(shw, 3) if shw else None,
         "acc10": cagr(shw, n_acc) if n_acc >= 5 else None,
-        "dn_fcf": pos(dn, fcf, "dn_fcf"), "dn_ebitda": dn_ebitda,
+        "dn_fcf": pos(dn, fcf, "dn_fcf") if dn is not None else None, "dn_ebitda": dn_ebitda,
         "fcf": fcf, "ebitda": ebitda, "fcf_ebitda": pos(fcf, ebitda, "fcf_ebitda"),
         "cobertura": cobertura,
         "current": div(b.get("ca"), cl) if cl and cl > 0 else None,
@@ -581,7 +591,7 @@ def ejecutar(dias=3):
             log(f"  {tk}: {e}")
             continue
         bajadas += 1
-        base = {"tk": tk, "n": titulo, "cik": cik, "act": hoy.isoformat()}
+        base = {"tk": tk, "n": titulo, "cik": cik, "act": hoy.isoformat(), "v": VERSION_FICHA}
         fichas[tk] = {**base, **datos} if datos else {**base, "sin_datos": True}
         if n % 100 == 0:
             log(f"  estados financieros {n}/{min(len(vencidas), MAX_SEC_POR_CORRIDA)}")

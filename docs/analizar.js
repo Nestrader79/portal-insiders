@@ -62,6 +62,8 @@ async function ficha(tk) {
   }
   return E.cache[tk];
 }
+// paga intereses pero no hay ninguna etiqueta estándar de deuda: la deuda es desconocida (no cero)
+const deudaDesc = (f) => f.bal?.deuda == null && (f.ttm?.int || 0) > 0;
 function fcfSerie(f) { return (f.a.ocf || []).map((o, i) => (o == null ? null : o - ((f.a.capex || [])[i] || 0))); }
 function fcfBase(f, modo) {
   const t = f.ttm || {}, fcf = t.ocf != null ? t.ocf - (t.capex || 0) : null;
@@ -88,6 +90,7 @@ async function analizar(tk) {
   const finanzas = /financ|bank|insur|real estate/i.test((f.sector || "") + " " + (f.ind || ""));
   const avisos = [];
   if (f.sin_datos) avisos.push("Esta empresa no reporta en formato US-GAAP a la SEC (suele ser una empresa extranjera que reporta con IFRS). No hay estados financieros detallados.");
+  if (deudaDesc(f)) avisos.push("Esta empresa paga intereses pero no reporta su deuda con etiquetas contables estándar (suele pasar en fabricantes con brazo financiero, como GM, Ford o Caterpillar). Sin la deuda no se puede calcular el valor empresa ni el DCF; revísala en su 10-K.");
   if (finanzas) avisos.push("Empresa financiera (banco, aseguradora o inmobiliaria): el flujo de caja libre y los márgenes no se interpretan igual que en otras empresas. Usa el DCF con mucha cautela; para bancos se usan más el P/E y el precio sobre valor en libros.");
   const notaFecha = `Datos financieros hasta ${esc(f.ttm_fin || "—")} (últimos 12 meses) · precio del ${esc(f.precio_fecha || "—")}`;
   const ir = `https://www.google.com/search?q=${encodeURIComponent("marketscreener " + tk + " consenso analistas")}`;
@@ -173,7 +176,7 @@ function expectativas(f) {
     </div>`;
   const calc = () => {
     const r = +$("#x-r").value / 100, n = +$("#x-n").value, gt = +$("#x-gt").value / 100;
-    const fcf0 = fcfBase(f, $("#x-base").value), ev = f.mcap ? f.mcap + (b.deuda || 0) - (b.cash || 0) : null;
+    const fcf0 = fcfBase(f, $("#x-base").value), ev = f.mcap && !deudaDesc(f) ? f.mcap + (b.deuda || 0) - (b.cash || 0) : null;
     const gi = gImplicito(ev, fcf0, r, n, gt);
     const nt = leerNotas(tk);
     const epsTtm = f.ttm?.eps;
@@ -196,7 +199,7 @@ function expectativas(f) {
     const g = +$("#x-g").value / 100;
     $("#x-gv").textContent = pct(g);
     const vEmp = fcf0 > 0 ? vpDcf(fcf0, g, r, n, gt) : null;
-    const vAcc = vEmp != null && f.acc ? (vEmp - (b.deuda || 0) + (b.cash || 0)) / f.acc : null;
+    const vAcc = vEmp != null && f.acc && !deudaDesc(f) ? (vEmp - (b.deuda || 0) + (b.cash || 0)) / f.acc : null;
     const margen = vAcc && f.precio ? vAcc / f.precio - 1 : null;
     const ret = retornoEsperado(ev, fcf0, g, n, gt);
     $("#x-esc").innerHTML = [

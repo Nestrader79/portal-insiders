@@ -113,7 +113,7 @@ function historia(fs, tipo) {
     eps: { n: "BPA (año inicial = 100)", base: true, f: (f) => f.a?.eps },
     mn: { n: "Margen neto", meta: 0.10, f: (f) => (f.a?.rev || []).map((r, i) => (r > 0 && f.a.ni?.[i] != null ? f.a.ni[i] / r : null)) },
     mfcf: { n: "Margen de flujo libre", f: (f) => (f.a?.rev || []).map((r, i) => { const o = f.a.ocf?.[i]; return r > 0 && o != null ? (o - (f.a.capex?.[i] || 0)) / r : null; }) },
-    roic: { n: "ROIC", meta: 0.15, f: (f) => (f.a?.oi || []).map((o, i) => { const e = f.b?.eq?.[i]; if (o == null || e == null) return null; const cap = e + (f.b.deuda?.[i] || 0) - (f.b.cash?.[i] || 0); return cap > 0 ? (o * 0.79) / cap : null; }) },
+    roic: { n: "ROIC", meta: 0.15, f: (f) => (f.a?.oi || []).map((o, i) => { const e = f.b?.eq?.[i]; if (o == null || e == null || (f.b.deuda?.[i] == null && (f.a.int?.[i] || 0) > 0)) return null; const cap = e + (f.b.deuda?.[i] || 0) - (f.b.cash?.[i] || 0); return cap > 0 ? (o * 0.79) / cap : null; }) },
     acc: { n: "Acciones en circulación (año inicial = 100)", base: true, f: (f) => f.a?.shw },
   };
   const d = defs[tipo];
@@ -251,7 +251,7 @@ function otrosDatos(fs) {
     ["Margen bruto", (f) => pct(f.m?.mb)],
     ["Margen operativo", (f) => pct(f.m?.mo)],
     ["Margen de flujo libre", (f) => pct(f.m?.mfcf)],
-    ["Deuda / caja", (f) => `${dinero(f.bal?.deuda)} / ${dinero(f.bal?.cash)}`],
+    ["Deuda / caja", (f) => `${deudaDesc(f) ? "desconocida" : dinero(f.bal?.deuda)} / ${dinero(f.bal?.cash)}`],
     ["Goodwill / activos", (f) => pct(f.m?.gw_act)],
     ["Rendimiento del flujo libre", (f) => pct(f.m?.fcfy) + (E.bono != null && f.m?.fcfy != null ? ` <span class="ayuda">(${f.m.fcfy > E.bono ? "mayor" : "menor"} que el bono ${pct(E.bono)})</span>` : "")],
     ["Crecimiento que exige el precio", (f) => pct(f.m?.g_impl)],
