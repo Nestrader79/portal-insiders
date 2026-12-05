@@ -90,8 +90,12 @@
   </section>
 
   <section id="comparar" class="tab">
-    <div class="filtros"><input id="cmp-tk" list="lista-empresas" placeholder="Agregar ticker" autocomplete="off"><button id="cmp-add" class="mas" style="margin:0">Agregar</button><span id="cmp-chips"></span></div>
-    <div id="cmp-tabla"></div>
+    <div class="filtros"><div class="seg" id="cmp-vistas"><button data-v="comparar" class="activo">Comparación</button><button data-v="ranking">Ranking</button><button data-v="sectores">Sectores</button><button data-v="criterios">Mis criterios</button></div></div>
+    <div class="filtros" id="cmp-barra"><input id="cmp-tk" list="lista-empresas" placeholder="Agregar ticker (hasta 5)" autocomplete="off"><button id="cmp-add" class="mas" style="margin:0">Agregar</button><span id="cmp-chips"></span></div>
+    <div id="cmp-v-comparar"></div>
+    <div id="cmp-v-ranking" hidden></div>
+    <div id="cmp-v-sectores" hidden></div>
+    <div id="cmp-v-criterios" hidden></div>
   </section>
 
   <section id="buscar" class="tab">
@@ -104,11 +108,12 @@
   Fuentes: <a href="https://www.sec.gov/edgar" target="_blank" rel="noopener">SEC EDGAR</a> (Form 4) ·
   <a href="https://disclosures-clerk.house.gov/FinancialDisclosure" target="_blank" rel="noopener">House Clerk</a> ·
   Datos del Senado: <a href="https://www.bargo.ai/free-apis/congress" target="_blank" rel="noopener">Bargo Congress Trades API</a> ·
-  Estados financieros: <a href="https://www.sec.gov/edgar/sec-api-documentation" target="_blank" rel="noopener">SEC XBRL</a> · Precios: Nasdaq · Bono: <a href="https://fred.stlouisfed.org/series/DGS10" target="_blank" rel="noopener">FRED</a> · <a href="https://data.nasdaq.com/databases/RTAT" target="_blank" rel="noopener">Nasdaq RTAT</a> · <a href="https://apewisdom.io" target="_blank" rel="noopener">ApeWisdom</a> ·
+  Estados financieros: <a href="https://www.sec.gov/edgar/sec-api-documentation" target="_blank" rel="noopener">SEC XBRL</a> · Precios: Nasdaq · Bono: <a href="https://home.treasury.gov/resource-center/data-chart-center/interest-rates" target="_blank" rel="noopener">Tesoro de EE. UU.</a> · <a href="https://data.nasdaq.com/databases/RTAT" target="_blank" rel="noopener">Nasdaq RTAT</a> · <a href="https://apewisdom.io" target="_blank" rel="noopener">ApeWisdom</a> ·
   <a href="https://www.finra.org/finra-data/browse-catalog/short-sale-volume-data" target="_blank" rel="noopener">FINRA</a> (uso no comercial).
   <br>Información pública con fines informativos. No es asesoría de inversión.
 </footer>
 <script src="app.js"></script>
 <script src="analizar.js"></script>
+<script src="comparar.js"></script>
 </body>
 </html>

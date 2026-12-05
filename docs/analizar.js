@@ -1,6 +1,6 @@
 "use strict";
-// Analizar empresa (Escáner + Expectativas) y Comparador. Usa utilidades de app.js ($, esc, dinero, pct, num, tabla, D).
-const E = { indice: {}, tasa: 0.09, bono: null, bonoFecha: "", precioFecha: "", cache: {} };
+// Analizar empresa (Escáner + Expectativas). El comparador y el ranking están en comparar.js. Usa utilidades de app.js ($, esc, dinero, pct, num, tabla, D).
+const E = { indice: {}, grupos: {}, tasa: 0.09, bono: null, bonoFecha: "", precioFecha: "", cache: {} };
 
 // ---------- matemática del DCF ----------
 function vpDcf(fcf0, g, r, n = 10, gt = 0.025) {
@@ -47,7 +47,7 @@ function lineas(series, etiquetas, alto = 120) {
 // ---------- carga ----------
 async function cargarIndice() {
   const j = await cargar("empresas.json", {});
-  E.indice = j.empresas || {}; E.tasa = j.tasa || 0.09; E.precioFecha = j.precio_fecha || ""; E.bono = j.bono10; E.bonoFecha = j.bono10_fecha || "";
+  E.indice = j.empresas || {}; E.grupos = { sectores: j.sectores || {}, industrias: j.industrias || {}, universo: j.universo || null }; E.tasa = j.tasa || 0.09; E.precioFecha = j.precio_fecha || ""; E.bono = j.bono10; E.bonoFecha = j.bono10_fecha || "";
   const dl = document.getElementById("lista-empresas");
   dl.innerHTML = Object.entries(E.indice).sort().map(([t, x]) => `<option value="${esc(t)}">${esc(x.n || "")}</option>`).join("");
 }
@@ -57,7 +57,8 @@ async function ficha(tk) {
     const f = await cargar(`emp/${tk}.json`, null), x = E.indice[tk] || {};
     // la ficha trae el negocio; el precio y la valoración vienen del índice diario
     E.cache[tk] = f && { ...f, precio: x.p ?? null, mcap: x.mcap ?? null, precio_fecha: E.precioFecha,
-      m: { ...(f.m || {}), pe: x.pe, pfcf: x.pfcf, fcfy: x.fcfy, ev_ebit: x.ev_ebit, ev: x.ev, g_impl: x.g_impl } };
+      m: { ...(f.m || {}), ...Object.fromEntries(["pe", "pfcf", "fcfy", "ev_ebit", "ev", "g_impl", "ps", "ev_ebitda", "ev_fcf", "dy"].map((k) => [k, x[k] ?? null])),
+        neg: [...((f.m || {}).neg || []), ...(x.ng || [])] } };
   }
   return E.cache[tk];
 }
@@ -127,11 +128,12 @@ async function analizar(tk) {
       ], años)}</div>
     </div>
   </div>
-  <div class="panel" id="ana-exp"></div>`}
+  <div class="panel" id="ana-exp"></div>
+  <div class="panel" id="ana-crit"></div>`}
   <div class="panel"><h2>Actividad en el radar</h2><div id="ana-radar"></div></div>`;
   res.querySelectorAll("[data-buscar]").forEach((a) => a.onclick = (e) => { e.preventDefault(); irTicker(a.dataset.buscar); });
   radarResumen(tk);
-  if (!f.sin_datos) expectativas(f);
+  if (!f.sin_datos) { expectativas(f); criteriosEmpresa(f, $("#ana-crit")); }
 }
 
 function expectativas(f) {
@@ -228,51 +230,7 @@ function radarResumen(tk) {
   </div>`;
 }
 
-// ---------- Comparador ----------
-let compTks = [];
-try { compTks = JSON.parse(localStorage.getItem("comparar") || "[]"); } catch {}
-async function comparar() {
-  try { localStorage.setItem("comparar", JSON.stringify(compTks)); } catch {}
-  $("#cmp-chips").innerHTML = compTks.map((t) => `<span class="chip a">${esc(t)} <a href="#" data-q="${esc(t)}">✕</a></span>`).join("");
-  $("#cmp-chips").querySelectorAll("[data-q]").forEach((a) => a.onclick = (e) => { e.preventDefault(); compTks = compTks.filter((x) => x !== a.dataset.q); comparar(); });
-  const fs = (await Promise.all(compTks.map(ficha))).filter(Boolean);
-  if (!fs.length) { $("#cmp-tabla").innerHTML = `<div class="vacio">Agrega de 2 a 5 empresas para compararlas, por ejemplo V, MA y PYPL.</div>`; return; }
-  const filas = [
-    ["Precio", (f) => f.precio, (x) => (x ? "$" + x.toFixed(2) : "—"), null],
-    ["Capitalización", (f) => f.mcap, dinero, null],
-    ["Sector", (f) => f.sector, (x) => esc(x || "—"), null],
-    ["Crecimiento ventas 5 años", (f) => f.m?.c_rev5, (x) => pct(x), 1],
-    ["Crecimiento flujo libre 5 años", (f) => f.m?.c_fcf5, (x) => pct(x), 1],
-    ["Margen bruto", (f) => f.m?.mb, (x) => pct(x), 1],
-    ["Margen operativo", (f) => f.m?.mo, (x) => pct(x), 1],
-    ["Margen de flujo libre", (f) => f.m?.mfcf, (x) => pct(x), 1],
-    ["ROIC", (f) => f.m?.roic, (x) => pct(x), 1],
-    ["Deuda neta / flujo libre (años)", (f) => f.m?.dn_fcf, (x) => (x == null ? "—" : x.toFixed(1)), -1],
-    ["Cambio anual de acciones", (f) => f.m?.dil, (x) => pct(x), -1],
-    ["P/E (precio / utilidad)", (f) => f.m?.pe, (x) => (x == null ? "—" : x.toFixed(1)), -1],
-    ["Precio / flujo libre", (f) => f.m?.pfcf, (x) => (x == null ? "—" : x.toFixed(1)), -1],
-    ["EV / EBIT", (f) => f.m?.ev_ebit, (x) => (x == null ? "—" : x.toFixed(1)), -1],
-    ["Rendimiento del flujo libre", (f) => f.m?.fcfy, (x) => pct(x), 1],
-    ["Crecimiento que exige el precio", (f) => f.m?.g_impl, (x) => pct(x), -1],
-  ];
-  const cab = `<th></th>${fs.map((f) => `<th class="num"><span class="tk" data-tk="${esc(f.tk)}">${esc(f.tk)}</span><div class="ayuda" style="margin:0;font-weight:400">${esc((f.n || "").slice(0, 26))}</div></th>`).join("")}<th class="num">Bono EE. UU. 10a</th>`;
-  const cuerpo = filas.map(([n, get, fmt, mejor]) => {
-    const vals = fs.map(get), nums = vals.filter((x) => typeof x === "number");
-    const best = mejor && nums.length > 1 && new Set(nums.map((x) => x.toFixed(4))).size > 1 ? (mejor > 0 ? Math.max(...nums) : Math.min(...nums)) : null;
-    const bono = n === "Rendimiento del flujo libre" ? pct(E.bono) : n === "Crecimiento que exige el precio" ? "" : "";
-    return `<tr><td>${n}</td>${vals.map((v) => `<td class="num ${best != null && v === best ? "mejor" : ""}">${fmt(v)}</td>`).join("")}<td class="num ayuda">${bono}</td></tr>`;
-  }).join("");
-  $("#cmp-tabla").innerHTML = `<div class="envoltura"><table class="cmp"><thead><tr>${cab}</tr></thead><tbody>${cuerpo}</tbody></table></div>
-    <p class="ayuda">En verde, la mejor de cada fila. El crecimiento exigido usa tasa ${pct(E.tasa)}, 10 años y 2.5% perpetuo. Si el rendimiento del flujo libre es menor que el bono, estás aceptando menos flujo hoy a cambio de crecimiento futuro.</p>
-    <div class="filtros">${fs.map((f) => `<button class="mas" data-ana="${esc(f.tk)}" style="margin:0">Analizar ${esc(f.tk)} →</button>`).join("")}</div>`;
-  $("#cmp-tabla").querySelectorAll("[data-ana]").forEach((b) => b.onclick = () => analizar(b.dataset.ana));
-}
-
 // ---------- eventos ----------
 $("#ana-tk").addEventListener("change", (e) => analizar(e.target.value));
 $("#ana-tk").addEventListener("keydown", (e) => { if (e.key === "Enter") analizar(e.target.value); });
-const agregarComp = () => { const t = $("#cmp-tk").value.trim().toUpperCase(); if (t && !compTks.includes(t) && compTks.length < 5) compTks.push(t); $("#cmp-tk").value = ""; comparar(); };
-$("#cmp-add").onclick = agregarComp;
-$("#cmp-tk").addEventListener("keydown", (e) => { if (e.key === "Enter") agregarComp(); });
-document.querySelectorAll('nav button[data-tab="comparar"]').forEach((b) => b.addEventListener("click", comparar));
 cargarIndice().then(() => { const m = location.hash.match(/a=([A-Z0-9.\-]+)/i); if (m) analizar(m[1]); });

@@ -8,6 +8,9 @@ on:
         default: "3"
   schedule:
     - cron: "0 12 * * 1-5"
+  push:  # al subir cambios de código a main se publica solo (los commits de datos del bot no disparan esto)
+    branches: [main]
+    paths-ignore: ["docs/data/**"]
 
 permissions:
   contents: write

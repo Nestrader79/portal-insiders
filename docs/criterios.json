@@ -1,0 +1,70 @@
+{
+  "nota": "Valores ideales tomados del Excel 'Coeficientes empresas inversion.xlsx'. Los usan el portal (docs/comparar.js) y el script de datos (scripts/fundamentales.py) para calcular el puntaje de cada empresa. Si cambias un valor aquí, cambia en los dos lados.",
+  "categorias": [
+    {"id": "val", "n": "Valoración", "d": "¿Está barata o cara frente a lo que gana?"},
+    {"id": "ren", "n": "Rentabilidad", "d": "¿Cuánto le queda y cuánto rinde el capital?"},
+    {"id": "cre", "n": "Crecimiento", "d": "¿Crecen las ventas y la utilidad por acción?"},
+    {"id": "sal", "n": "Salud financiera", "d": "¿Puede pagar sus deudas sin sufrir?"},
+    {"id": "acc", "n": "Accionista", "d": "¿Cuida al accionista (dividendos, dilución, pagos en acciones)?"}
+  ],
+  "metricas": [
+    {"k": "pe", "cat": "val", "n": "PER", "max": 25, "fmt": "x", "dir": -1, "txt": "menor a 25",
+     "formula": "Precio / utilidad por acción", "para": "Lo que paga el mercado por cada dólar de utilidad."},
+    {"k": "ps", "cat": "val", "n": "Precio / ventas", "max": 10, "fmt": "x", "dir": -1, "txt": "menor a 10",
+     "formula": "Capitalización / ventas de 12 meses", "para": "Cuánto se paga por cada dólar que vende. Útil cuando aún no hay utilidades."},
+    {"k": "ev_ebitda", "cat": "val", "n": "EV / EBITDA", "max": 20, "fmt": "x", "dir": -1, "txt": "menor a 20",
+     "formula": "(Capitalización + deuda − caja) / EBITDA", "para": "Valor de toda la empresa frente a su beneficio operativo antes de depreciaciones."},
+    {"k": "ev_fcf", "cat": "val", "n": "EV / flujo libre", "max": 18, "fmt": "x", "dir": -1, "txt": "menor a 18",
+     "formula": "(Capitalización + deuda − caja) / flujo de caja libre", "para": "Compara el valor de la empresa con la rentabilidad más pura. Compárala con su historia, competidores y sector."},
+
+    {"k": "mn", "cat": "ren", "n": "Margen neto", "min": 0.10, "exc": 0.20, "fmt": "pct", "dir": 1, "txt": "más de 10% (excelente más de 20%)",
+     "formula": "Utilidad neta / ventas", "para": "Cuánto le queda de cada dólar vendido después de todo."},
+    {"k": "roe", "cat": "ren", "n": "ROE", "min": 0.15, "max": 0.30, "fmt": "pct", "dir": 0, "txt": "entre 15% y 30%",
+     "formula": "Utilidad neta / patrimonio", "para": "Rentabilidad sobre el dinero de los accionistas. Un ROE muy alto puede indicar patrimonio muy pequeño o mucha deuda (riesgo)."},
+    {"k": "roce", "cat": "ren", "n": "ROCE", "min": 0.10, "fmt": "pct", "dir": 1, "txt": "mayor a 10%",
+     "formula": "EBIT / (activo total − pasivo corriente)", "para": "Capacidad de generar beneficio con el capital empleado."},
+    {"k": "roic", "cat": "ren", "n": "ROIC", "min": 0.15, "fmt": "pct", "dir": 1, "txt": "más de 15%",
+     "formula": "EBIT × (1 − 21%) / (patrimonio + deuda − caja)", "para": "Qué tan rentable es por cada dólar invertido: la medida en números del MOAT (ventaja competitiva)."},
+    {"k": "roic_hist", "cat": "ren", "n": "Años con ROIC > 15%", "min": 0.8, "tol": 0.2, "fmt": "anios", "dir": 1, "txt": "casi todos los años (80% o más)",
+     "formula": "Años con ROIC mayor a 15% / años con datos (hasta 10)", "para": "Un ROIC alto durante más de 10 años indica un gran MOAT."},
+    {"k": "fcf_ebitda", "cat": "ren", "n": "Flujo libre / EBITDA", "min": 0.5, "fmt": "pct", "dir": 1, "txt": "mayor a 50%",
+     "formula": "Flujo de caja libre / EBITDA", "para": "Capacidad de transformar el beneficio operativo en dinero en caja."},
+    {"k": "capex_rev", "cat": "ren", "n": "Capex / ventas", "max": 0.10, "fmt": "pct", "dir": -1, "txt": "menor a 10%",
+     "formula": "Inversión en activos fijos / ventas", "para": "Inversión necesaria para mantener o expandir el negocio. Menos es un negocio más ligero."},
+
+    {"k": "c_rev5", "cat": "cre", "n": "Crecimiento de ventas", "min": 0.10, "fmt": "pct", "dir": 1, "txt": "más de 10% anual (5 años)",
+     "formula": "Crecimiento anual compuesto de las ventas, 5 años", "para": "Si el negocio está creciendo."},
+    {"k": "c_eps5", "cat": "cre", "n": "Crecimiento del BPA (5 años)", "min": 0.10, "fmt": "pct", "dir": 1, "txt": "más de 10% anual",
+     "formula": "Crecimiento anual compuesto de la utilidad por acción, 5 años", "para": "Crece aumentando márgenes o recomprando acciones."},
+    {"k": "c_eps10", "cat": "cre", "n": "Crecimiento del BPA (10 años)", "min": 0.05, "fmt": "pct", "dir": 1, "txt": "más de 5% anual",
+     "formula": "Crecimiento anual compuesto de la utilidad por acción, 10 años", "para": "Constancia del crecimiento a largo plazo."},
+    {"k": "eps_vs_rev", "cat": "cre", "n": "BPA crece más que ventas", "min": 0, "tol": 0.02, "fmt": "pp", "dir": 1, "txt": "BPA por encima de ventas",
+     "formula": "Crecimiento del BPA − crecimiento de ventas (5 años)", "para": "Muestra eficiencia en trasladar valor al accionista."},
+
+    {"k": "dn_ebitda", "cat": "sal", "n": "Deuda neta / EBITDA", "max": 2, "fmt": "x", "dir": -1, "txt": "menor a 2",
+     "formula": "(Deuda − caja) / EBITDA", "para": "Cuántos años tardaría en pagar la deuda neta con el EBITDA actual. Negativo = tiene más caja que deuda."},
+    {"k": "cobertura", "cat": "sal", "n": "Cobertura de intereses", "min": 10, "fmt": "x", "dir": 1, "txt": "mayor a 10",
+     "formula": "EBIT / gasto en intereses", "para": "Cuántas veces puede pagar los intereses. Clave para la salud financiera."},
+    {"k": "current", "cat": "sal", "n": "Current ratio", "min": 1.5, "max": 2, "tol": 0.3, "fmt": "r", "dir": 0, "txt": "entre 1.5 y 2",
+     "formula": "Activo corriente / pasivo corriente", "para": "Si puede cubrir lo que debe a corto plazo. Menos de 1 es alerta; más de 3 no usa bien sus activos."},
+    {"k": "endeud", "cat": "sal", "n": "Ratio de endeudamiento", "max": 0.5, "fmt": "r", "dir": -1, "txt": "menor a 0.5",
+     "formula": "Pasivo total / activo total", "para": "Qué parte de los activos se financia con deuda y no con fondos propios."},
+    {"k": "cash_ratio", "cat": "sal", "n": "Cash ratio", "min": 0.5, "fmt": "r", "dir": 1, "txt": "mayor a 0.5",
+     "formula": "Caja e inversiones corto plazo / pasivo corriente", "para": "Capacidad de pagar lo de corto plazo solo con el dinero en caja. Mayor a 1 es muy bueno."},
+
+    {"k": "dy", "cat": "acc", "n": "Rentabilidad por dividendo", "max": 0.08, "fmt": "pct", "dir": 1, "txt": "menor a 8%",
+     "formula": "Dividendos de 12 meses / capitalización", "para": "Un dividendo demasiado alto suele ser una trampa (el mercado espera que lo recorten)."},
+    {"k": "payout", "cat": "acc", "n": "Payout", "max": 0.80, "fmt": "pct", "dir": -1, "txt": "menor a 80%",
+     "formula": "Dividendos / utilidad neta", "para": "Qué parte de la utilidad reparte. Por encima de 80% el dividendo es frágil."},
+    {"k": "sbc_rev", "cat": "acc", "n": "Pagos en acciones / ventas", "max": 0.05, "fmt": "pct", "dir": -1, "txt": "menor a 5%",
+     "formula": "Compensación en acciones (SBC) / ventas", "para": "Cuánto se lleva la dirección en acciones frente a lo que vende la empresa."},
+    {"k": "sbc_fcf", "cat": "acc", "n": "Pagos en acciones / flujo libre", "max": 0.25, "fmt": "pct", "dir": -1, "txt": "no más de 25%",
+     "formula": "Compensación en acciones (SBC) / flujo de caja libre", "para": "Que no se sobrepague a los directivos: no puede ser mayor a 25%."},
+    {"k": "acc10", "cat": "acc", "n": "Cambio de acciones en circulación", "max": 0, "tol": 0.01, "fmt": "pct", "dir": -1, "txt": "menor a 0% anual (10 años)",
+     "formula": "Cambio anual compuesto de las acciones diluidas, hasta 10 años", "para": "Negativo = recompra acciones (cada acción vale una parte mayor). Positivo = diluye al accionista."}
+  ],
+  "no_disponibles": [
+    {"n": "Skin in the game", "txt": "Directiva con más del 5% de las acciones",
+     "por_que": "La SEC no publica en datos estructurados el total de acciones de los directivos. Revísalo en el informe anual (DEF 14A, sección 'Security Ownership') o en el Form 4 de cada directivo (pestaña Insiders)."}
+  ]
+}

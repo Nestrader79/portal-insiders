@@ -1,19 +1,23 @@
-"""Fichas de empresa: estados financieros (SEC XBRL), precio y capitalización (Nasdaq), bono a 10 años (FRED).
+"""Fichas de empresa: estados financieros (SEC XBRL), precio y capitalización (Nasdaq), bono a 10 años (Tesoro).
 
 Genera:
 - docs/data/emp/<TICKER>.json  ficha completa por empresa (se carga al abrirla)
-- docs/data/empresas.json      índice con nombre, sector y métricas clave de todas las empresas
+- docs/data/empresas.json      índice con nombre, sector, valoración, puntaje según docs/criterios.json
+                               y medianas por sector, industria y universo
 """
 import csv
 import io
 import json
 import math
 import os
+import statistics
 from datetime import date, datetime, timedelta
 
 from comun import DATOS, Cliente, ahora_iso, guardar, leer, log
 
 CARPETA = DATOS / "emp"
+VERSION_FICHA = 2        # súbelo si cambian los conceptos extraídos: obliga a volver a bajar todas las fichas
+CRITERIOS = json.loads((DATOS.parent / "criterios.json").read_text(encoding="utf-8"))
 REFRESCO_DIAS = 7        # cada cuántos días se vuelven a bajar los estados financieros
 MAX_SEC_POR_CORRIDA = 900
 SP500_CSV = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
@@ -36,19 +40,31 @@ FLUJOS = {  # conceptos de periodo (se suman en el año)
     "rec": ["PaymentsForRepurchaseOfCommonStock"],
     "eps": ["EarningsPerShareDiluted", "EarningsPerShareBasic"],
     "shw": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"],
+    "da": ["DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet",
+           "DepreciationAndAmortization", "Depreciation"],
+    "int": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense",
+            "InterestPaidNet"],
 }
 SALDOS = {  # conceptos de saldo (a una fecha)
     "cash": ["CashAndCashEquivalentsAtCarryingValue",
              "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Cash"],
     "sti": ["ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
-    "ltd": ["LongTermDebt"],
-    "ltdn": ["LongTermDebtNoncurrent"],
-    "ltdc": ["LongTermDebtCurrent"],
-    "std": ["ShortTermBorrowings", "CommercialPaper"],
     "eq": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
     "assets": ["Assets"],
+    "ca": ["AssetsCurrent"],
+    "cl": ["LiabilitiesCurrent"],
+    "liab": ["Liabilities"],
+    "gw": ["Goodwill"],
 }
 ANUAL = ("10-K", "10-K/A", "10-KT", "10-KT/A")
+# Deuda: las empresas usan etiquetas distintas; se calculan varios totales posibles y se toma el mayor.
+DEUDA_TOTAL = ["LongTermDebt", "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount"]
+DEUDA_LARGO = ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermNotesPayable",
+               "SeniorLongTermNotes", "ConvertibleDebtNoncurrent", "ConvertibleNotesPayable", "OtherLongTermDebtNoncurrent"]
+DEUDA_CORRIENTE = ["LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent",
+                   "ConvertibleNotesPayableCurrent"]
+PRESTAMOS_CORTO = ["ShortTermBorrowings", "CommercialPaper"]
+ETIQUETAS_DEUDA = DEUDA_TOTAL + DEUDA_LARGO + DEUDA_CORRIENTE + PRESTAMOS_CORTO + ["DebtCurrent"]
 
 
 def norm(tk):
@@ -114,16 +130,76 @@ def ttm(gaap, nombres, anual):
     return base, fin_fy
 
 
-def saldo(gaap, nombres):
-    for nombre in nombres:
-        h = gaap.get(nombre)
+def indexar_saldos(gaap, etiquetas):
+    """{etiqueta: {fecha: valor}} con el valor presentado más recientemente para cada fecha (10-K y 10-Q)."""
+    out = {}
+    for t in etiquetas:
+        h = gaap.get(t)
         if not h:
             continue
-        items = [it for it in _unidades(h) if it.get("form", "")[:4] in ("10-K", "10-Q")]
-        if items:
-            it = max(items, key=lambda it: (it["end"], it.get("filed", "")))
-            return it["val"], it["end"]
-    return None, None
+        mejor = {}
+        for it in _unidades(h):
+            if it.get("start") or it.get("form", "")[:4] not in ("10-K", "10-Q"):
+                continue
+            prev = mejor.get(it["end"])
+            if prev is None or it.get("filed", "") > prev.get("filed", ""):
+                mejor[it["end"]] = it
+        out[t] = {e: it["val"] for e, it in mejor.items()}
+    return out
+
+
+def saldos_en(idx, fecha):
+    """Saldos a una fecha exacta (así no se cuela un valor viejo de una etiqueta que la empresa dejó de usar)."""
+    v = lambda t: (idx.get(t) or {}).get(fecha)
+    primero = lambda tags: next((v(t) for t in tags if v(t) is not None), None)
+    s = {k: primero(tags) for k, tags in SALDOS.items()}
+    corto = max(v(t) or 0 for t in PRESTAMOS_CORTO)
+    totales = [corto]
+    if v("LongTermDebt") is not None:
+        totales.append(v("LongTermDebt") + corto)
+    largo, corr, dc = primero(DEUDA_LARGO), primero(DEUDA_CORRIENTE), v("DebtCurrent")
+    if largo is not None or corr is not None or dc is not None:
+        # DebtCurrent ya incluye préstamos de corto plazo y la porción corriente de la deuda larga
+        totales.append((largo or 0) + (dc if dc is not None else (corr or 0) + corto))
+    totales += [v(t) for t in DEUDA_TOTAL[1:] if v(t) is not None]
+    s["deuda"] = max(totales)
+    s["cash_total"] = (s["cash"] or 0) + (s["sti"] or 0) if s["cash"] is not None or s["sti"] is not None else None
+    return s
+
+
+def ajustar_splits(acc, eps=None):
+    """Corrige splits en las series anuales de acciones y BPA.
+
+    Los 10-K viejos no se reexpresan: si hubo un split 4 por 1, los años anteriores muestran 4 veces menos
+    acciones y 4 veces más BPA. Se detecta un salto de un año a otro cercano a un entero (2, 3, 4, 10...) y,
+    si hay BPA, que el BPA haya caído en la proporción inversa (así no se confunde con una fusión).
+    """
+    acc = list(acc or [])
+    eps = list(eps) if eps else [None] * len(acc)
+    for i in range(len(acc) - 1, 0, -1):
+        a, b = acc[i - 1], acc[i]
+        if not a or not b or a <= 0 or b <= 0:
+            continue
+        r = b / a
+        f = None
+        if r >= 1.8:
+            k = round(r)
+            if abs(r / k - 1) <= 0.08:
+                f = k
+        elif r <= 0.56:
+            k = round(1 / r)
+            if abs((1 / r) / k - 1) <= 0.08:
+                f = 1 / k
+        if not f:
+            continue
+        ea, eb = eps[i - 1], eps[i]
+        if ea and eb and ea > 0 and eb > 0:
+            q = eb / ea  # en un split el BPA cae en la proporción inversa
+            if abs(math.log(q * f)) >= abs(math.log(q)):
+                continue
+        acc[:i] = [x * f if x is not None else None for x in acc[:i]]
+        eps[:i] = [x / f if x is not None else None for x in eps[:i]]
+    return acc, eps
 
 
 def acciones_en_circulacion(facts):
@@ -149,7 +225,8 @@ def extraer(facts):
     fines = sorted(set(anual["rev"]) | set(anual["ni"]) | set(anual["ocf"]))[-11:]
     a = {k: [anual[k].get(f) for f in fines] for k in FLUJOS if k != "cogs"}
     t, t_fin = {}, None
-    for k in ("rev", "gp", "oi", "ni", "ocf", "capex", "sbc", "div", "rec", "eps"):
+    a["shw"], a["eps"] = ajustar_splits(a["shw"], a["eps"])
+    for k in ("rev", "gp", "oi", "ni", "ocf", "capex", "sbc", "div", "rec", "eps", "da", "int"):
         v, fin = ttm(gaap, FLUJOS[k], anual[k])
         t[k] = v
         if k == "rev" and fin:
@@ -158,13 +235,17 @@ def extraer(facts):
         cogs, _ = ttm(gaap, FLUJOS["cogs"], anual["cogs"])
         if cogs is not None:
             t["gp"] = t["rev"] - cogs
-    s = {k: saldo(gaap, v)[0] for k, v in SALDOS.items()}
-    deuda = max(s["ltd"] or 0, (s["ltdn"] or 0) + (s["ltdc"] or 0)) + (s["std"] or 0)
+    idx = indexar_saldos(gaap, [t for tags in SALDOS.values() for t in tags] + ETIQUETAS_DEUDA)
+    fecha = max(idx.get("Assets") or {"": 0})  # último balance presentado
+    s = saldos_en(idx, fecha) if fecha else {k: None for k in SALDOS} | {"deuda": 0, "cash_total": None}
     acc = acciones_en_circulacion(facts) or (a["shw"][-1] if a["shw"] and a["shw"][-1] else None)
+    # saldos al cierre de cada año (para ROIC histórico)
+    sa = [saldos_en(idx, f) for f in fines]
+    b_anual = {"cash": [x["cash_total"] for x in sa], "deuda": [x["deuda"] for x in sa], "eq": [x["eq"] for x in sa]}
     return {
-        "fy": fines, "a": a, "ttm": t, "ttm_fin": t_fin,
-        "bal": {"cash": (s["cash"] or 0) + (s["sti"] or 0), "deuda": deuda, "eq": s["eq"], "assets": s["assets"],
-                "fecha": saldo(gaap, SALDOS["assets"])[1]},
+        "v": VERSION_FICHA, "fy": fines, "a": a, "b": b_anual, "ttm": t, "ttm_fin": t_fin,
+        "bal": {"cash": s["cash_total"] or 0, "deuda": s["deuda"], "eq": s["eq"], "assets": s["assets"],
+                "ca": s["ca"], "cl": s["cl"], "liab": s["liab"], "gw": s["gw"], "fecha": fecha or None},
         "acc": acc,
     }
 
@@ -203,35 +284,179 @@ def crecimiento_implicito(ev, fcf0, r, n=10, gt=0.025):
     return round((lo + hi) / 2, 4)
 
 
-BASE = ("mb", "mo", "mn", "mfcf", "roe", "roic", "c_rev5", "c_rev10", "c_fcf5", "c_eps5", "dil", "dn_fcf", "fcf")
-VAL = ("pe", "pfcf", "fcfy", "ev_ebit", "ev", "g_impl")
+BASE = ("mb", "mo", "mn", "mfcf", "roe", "roic", "roce", "c_rev5", "c_rev10", "c_fcf5", "c_eps5", "c_eps10",
+        "dil", "acc10", "dn_fcf", "dn_ebitda", "fcf", "ebitda", "fcf_ebitda", "cobertura", "current", "endeud",
+        "cash_ratio", "sbc_rev", "sbc_fcf", "capex_rev", "payout", "eps_vs_rev", "roic_hist", "roic_n", "gw_act")
+VAL = ("pe", "pfcf", "fcfy", "ev_ebit", "ev", "g_impl", "ps", "ev_ebitda", "ev_fcf", "dy")
+SIN_DEUDA = 999  # cobertura de intereses cuando la empresa prácticamente no tiene deuda
+
+
+def rd(x):
+    """Redondeo para que los JSON no crezcan con decimales inútiles."""
+    if isinstance(x, float):
+        if math.isnan(x) or math.isinf(x):
+            return None
+        return round(x) if abs(x) >= 1e5 else round(x, 4)
+    return x
+
+
+def roic_anual(f):
+    """ROIC de cada año fiscal y cuántos años superó el 15%."""
+    a, b = f.get("a", {}), f.get("b") or {}
+    oi, eq, de, ca = a.get("oi") or [], b.get("eq") or [], b.get("deuda") or [], b.get("cash") or []
+    serie, ok, tot = [], 0, 0
+    for i, o in enumerate(oi):
+        e = eq[i] if i < len(eq) else None
+        if o is None or e is None:
+            serie.append(None)
+            continue
+        cap = e + ((de[i] if i < len(de) else 0) or 0) - ((ca[i] if i < len(ca) else 0) or 0)
+        if cap > 0:
+            v = o * 0.79 / cap
+            serie.append(round(v, 4))
+            tot += 1
+            ok += v >= 0.15
+        else:
+            serie.append(None)
+            if o > 0:  # casi sin capital invertido y con utilidad: rentabilidad altísima
+                tot += 1
+                ok += 1
+    return serie[-10:], ok if tot else None, tot
 
 
 def metricas(f, r):
-    t, b = f.get("ttm", {}), f.get("bal", {})
+    t, b, a = f.get("ttm", {}), f.get("bal", {}), f.get("a", {})
     rev, ni, oi, gp = t.get("rev"), t.get("ni"), t.get("oi"), t.get("gp")
     fcf = (t.get("ocf") or 0) - (t.get("capex") or 0) if t.get("ocf") is not None else None
+    da = t.get("da")
+    ebitda = oi + da if oi is not None and da is not None else None
     mcap = f.get("mcap")
-    ev = mcap + (b.get("deuda") or 0) - (b.get("cash") or 0) if mcap else None
-    cap_inv = (b.get("eq") or 0) + (b.get("deuda") or 0) - (b.get("cash") or 0)
-    div = lambda x, y: round(x / y, 4) if x is not None and y not in (None, 0) else None
-    acc_serie = f.get("a", {}).get("shw", [])
-    fcf_a = [(o - (c or 0)) if o is not None else None for o, c in zip(f["a"].get("ocf", []), f["a"].get("capex", []))]
-    return {
+    deuda, caja = b.get("deuda") or 0, b.get("cash") or 0
+    dn = deuda - caja
+    ev = mcap + dn if mcap else None
+    cap_inv = (b.get("eq") or 0) + deuda - caja
+    neg = []
+
+    def div(x, y):
+        return x / y if x is not None and y not in (None, 0) else None
+
+    def pos(x, y, k):  # razones que solo tienen sentido con denominador positivo (si no, se marcan "negativo")
+        if x is None or y is None:
+            return None
+        if y <= 0:
+            neg.append(k)
+            return None
+        return x / y
+
+    shw, eps = ajustar_splits(a.get("shw", []), a.get("eps", []))
+    con_acc = [x for x in shw if x]
+    n_acc = min(10, len(con_acc) - 1)
+    fcf_a = [(o - (c or 0)) if o is not None else None for o, c in zip(a.get("ocf", []), a.get("capex", []))]
+    c_rev5, c_eps5 = cagr(a.get("rev", []), 5), cagr(eps, 5)
+
+    intr = t.get("int")
+    if intr and intr > 0:
+        cobertura = oi / intr if oi is not None else None
+    elif b.get("assets") and deuda <= 0.01 * b["assets"]:
+        cobertura = SIN_DEUDA
+    else:
+        cobertura = None
+
+    if ebitda is None:
+        dn_ebitda = None
+    elif ebitda > 0:
+        dn_ebitda = dn / ebitda
+    else:
+        dn_ebitda = None
+        neg.append("dn_ebitda")
+
+    liab = b.get("liab")
+    if liab is None and b.get("assets") and b.get("eq") is not None:
+        liab = b["assets"] - b["eq"]
+    cl = b.get("cl")
+    dv = t.get("div") or 0
+    if dv == 0:
+        payout = 0.0
+    elif ni and ni > 0:
+        payout = dv / ni
+    else:
+        payout = None
+        neg.append("payout")
+    _, r_ok, r_tot = roic_anual(f)
+
+    m = {
         "mb": div(gp, rev), "mo": div(oi, rev), "mn": div(ni, rev), "mfcf": div(fcf, rev),
-        "roe": div(ni, b.get("eq")) if (b.get("eq") or 0) > 0 else None,
-        "roic": div(oi * 0.79, cap_inv) if oi is not None and cap_inv > 0 else None,
-        "c_rev5": cagr(f["a"].get("rev", []), 5), "c_rev10": cagr(f["a"].get("rev", []), 10),
-        "c_fcf5": cagr(fcf_a, 5), "c_eps5": cagr(f["a"].get("eps", []), 5),
-        "dil": cagr(acc_serie, 3) if acc_serie else None,
-        "pe": div(mcap, ni) if ni and ni > 0 else None,
-        "pfcf": div(mcap, fcf) if fcf and fcf > 0 else None,
+        "roe": pos(ni, b.get("eq"), "roe"),
+        "roic": oi * 0.79 / cap_inv if oi is not None and cap_inv > 0 else None,
+        "roce": pos(oi, b["assets"] - cl, "roce") if b.get("assets") and cl is not None else None,
+        "c_rev5": c_rev5, "c_rev10": cagr(a.get("rev", []), 10),
+        "c_fcf5": cagr(fcf_a, 5), "c_eps5": c_eps5, "c_eps10": cagr(eps, 10),
+        "eps_vs_rev": c_eps5 - c_rev5 if c_eps5 is not None and c_rev5 is not None else None,
+        "dil": cagr(shw, 3) if shw else None,
+        "acc10": cagr(shw, n_acc) if n_acc >= 5 else None,
+        "dn_fcf": pos(dn, fcf, "dn_fcf"), "dn_ebitda": dn_ebitda,
+        "fcf": fcf, "ebitda": ebitda, "fcf_ebitda": pos(fcf, ebitda, "fcf_ebitda"),
+        "cobertura": cobertura,
+        "current": div(b.get("ca"), cl) if cl and cl > 0 else None,
+        "endeud": div(liab, b.get("assets")),
+        "cash_ratio": caja / cl if cl and cl > 0 else None,
+        "sbc_rev": div(t.get("sbc"), rev),
+        "sbc_fcf": pos(t.get("sbc"), fcf, "sbc_fcf") if t.get("sbc") is not None else None,
+        "capex_rev": div(t.get("capex"), rev),
+        "payout": payout,
+        "roic_hist": r_ok / r_tot if r_tot >= 3 else None, "roic_n": [r_ok, r_tot] if r_tot >= 3 else None,
+        "gw_act": div(b.get("gw"), b.get("assets")),
+        # valoración (depende del precio)
+        "pe": pos(mcap, ni, "pe"), "pfcf": pos(mcap, fcf, "pfcf"),
         "fcfy": div(fcf, mcap) if mcap else None,
-        "ev_ebit": div(ev, oi) if oi and oi > 0 else None,
-        "dn_fcf": div((b.get("deuda") or 0) - (b.get("cash") or 0), fcf) if fcf and fcf > 0 else None,
-        "fcf": fcf, "ev": ev,
+        "ev_ebit": pos(ev, oi, "ev_ebit"), "ev": ev,
+        "ps": pos(mcap, rev, "ps"), "ev_ebitda": pos(ev, ebitda, "ev_ebitda"), "ev_fcf": pos(ev, fcf, "ev_fcf"),
+        "dy": dv / mcap if mcap else None,
         "g_impl": crecimiento_implicito(ev, fcf, r),
     }
+    m = {k: rd(v) for k, v in m.items()}
+    m["neg"] = sorted(set(neg))
+    return m
+
+
+# ---------- puntaje según docs/criterios.json ----------
+def evaluar(v, c):
+    """1 = cumple, 0.5 = cerca, 0 = no cumple, None = sin dato."""
+    if v is None:
+        return None
+    lo, hi = c.get("min"), c.get("max")
+    if (lo is None or v >= lo) and (hi is None or v <= hi):
+        return 1.0
+    tol = lambda x: c["tol"] if "tol" in c else abs(x) * 0.2
+    if lo is not None and lo - tol(lo) <= v < lo:
+        return 0.5
+    if hi is not None and hi < v <= hi + tol(hi):
+        return 0.5
+    return 0.0
+
+
+def puntaje(m, neg):
+    cats = {c["id"]: [] for c in CRITERIOS["categorias"]}
+    for c in CRITERIOS["metricas"]:
+        e = 0.0 if c["k"] in neg else evaluar(m.get(c["k"]), c)
+        if e is not None:
+            cats[c["cat"]].append(e)
+    todos = [e for l in cats.values() for e in l]
+    pc = [round(100 * sum(l) / len(l)) if l else None for l in cats.values()]
+    pt = round(100 * sum(todos) / len(todos)) if len(todos) >= 8 else None
+    return pt, pc, len(todos)
+
+
+CLAVES_MEDIANA = sorted({c["k"] for c in CRITERIOS["metricas"]} | {"mb", "mo", "mfcf", "c_fcf5", "fcfy", "g_impl", "pt"})
+
+
+def medianas(filas):
+    out = {}
+    for k in CLAVES_MEDIANA:
+        v = [x[k] for x in filas if isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool)]
+        if len(v) >= 5:
+            out[k] = rd(float(statistics.median(v)))
+    return out
 
 
 # ---------- fuentes ----------
@@ -336,9 +561,10 @@ def ejecutar(dias=3):
     for tk in tks:
         f = leer(f"emp/{tk}.json")
         fichas[tk] = f
-        if not f or f.get("act", "") < (hoy - timedelta(days=REFRESCO_DIAS)).isoformat():
+        if not f or f.get("v", 1) < VERSION_FICHA or f.get("act", "") < (hoy - timedelta(days=REFRESCO_DIAS)).isoformat():
             vencidas.append(tk)
-    vencidas.sort(key=lambda t: (fichas[t] is not None, (fichas[t] or {}).get("act", "")))
+    vencidas.sort(key=lambda t: (fichas[t] is not None, (fichas[t] or {}).get("v", 1) >= VERSION_FICHA,
+                                 (fichas[t] or {}).get("act", "")))
     log(f"  universo {len(tks)} empresas; {len(vencidas)} con estados financieros por actualizar")
 
     bajadas = errores = 0
@@ -360,8 +586,18 @@ def ejecutar(dias=3):
         if n % 100 == 0:
             log(f"  estados financieros {n}/{min(len(vencidas), MAX_SEC_POR_CORRIDA)}")
 
+    indice = construir_indice(tks, fichas, precios, tasa, set(vencidas[:MAX_SEC_POR_CORRIDA]))
+    grupos = agrupar(indice, fichas)
+    guardar("empresas.json", {"actualizado": ahora_iso(), "precio_fecha": hoy.isoformat(), "bono10": t10, "bono10_fecha": t10_fecha,
+                              "tasa": tasa, **grupos, "empresas": indice})
+    msg = f"{len(indice)} empresas; {bajadas} estados financieros actualizados ({errores} errores); bono 10 años {t10}"
+    log("  " + msg)
+    return {"filas": len(indice), "msg": msg}
+
+
+def construir_indice(tks, fichas, precios, tasa, actualizadas, escribir=True):
+    """Índice diario: precio, valoración y puntaje de cada empresa. Reescribe solo las fichas que cambiaron."""
     indice = {}
-    actualizadas = set(t for t in vencidas[:MAX_SEC_POR_CORRIDA])
     for tk in tks:
         f = fichas.get(tk)
         if not f:
@@ -373,22 +609,43 @@ def ejecutar(dias=3):
         if not f.get("sin_datos"):
             m = metricas(f, tasa)  # métricas del negocio (no dependen del precio)
             f["m"] = {k: m.get(k) for k in BASE}
+            f["m"]["neg"] = [k for k in m["neg"] if k in BASE]
         # la ficha solo se reescribe cuando cambian sus datos (así el repositorio no crece cada día)
-        if tk in actualizadas or sector_nuevo:
+        if escribir and (tk in actualizadas or sector_nuevo):
             for k in ("precio", "precio_fecha", "mcap"):
                 f.pop(k, None)
             (CARPETA / f"{tk}.json").write_text(json.dumps(f, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         precio = p.get("p")
         mcap = precio * f["acc"] if precio and f.get("acc") else p.get("mcap")
-        val = {}
+        val, ng = {}, []
         if not f.get("sin_datos") and mcap:
             mm = metricas({**f, "mcap": mcap}, tasa)
             val = {k: mm.get(k) for k in VAL}
-        indice[tk] = {"n": f.get("n"), "s": f.get("sector", ""), "p": precio, "mcap": mcap,
-                      **{k: (f.get("m") or {}).get(k) for k in ("mo", "mfcf", "roic", "c_rev5")}, **val,
-                      "sd": bool(f.get("sin_datos"))}
-    guardar("empresas.json", {"actualizado": ahora_iso(), "precio_fecha": hoy.isoformat(), "bono10": t10, "bono10_fecha": t10_fecha,
-                              "tasa": tasa, "empresas": indice})
-    msg = f"{len(indice)} empresas; {bajadas} estados financieros actualizados ({errores} errores); bono 10 años {t10}"
-    log("  " + msg)
-    return {"filas": len(indice), "msg": msg}
+            ng = [k for k in mm["neg"] if k in VAL]
+        fm = f.get("m") or {}
+        fila = {"n": f.get("n"), "s": f.get("sector", ""), "i": f.get("ind", ""), "p": precio, "mcap": rd(mcap),
+                **{k: fm.get(k) for k in ("mo", "mn", "mfcf", "roic", "c_rev5", "dn_ebitda")}, **val,
+                "sd": bool(f.get("sin_datos"))}
+        if ng:
+            fila["ng"] = ng
+        if not f.get("sin_datos"):
+            pt, pc, nc = puntaje({**fm, **val}, set(fm.get("neg") or []) | set(ng))
+            fila.update({"pt": pt, "pc": pc, "nc": nc})
+        indice[tk] = fila
+    return indice
+
+
+def agrupar(indice, fichas_emp):
+    """Medianas por sector, por industria (si tiene 5 o más empresas) y de todo el universo."""
+    fichas = {tk: {**((fichas_emp.get(tk) or {}).get("m") or {}), **x} for tk, x in indice.items() if not x.get("sd")}
+    sectores, industrias = {}, {}
+    for x in fichas.values():
+        if x.get("s"):
+            sectores.setdefault(x["s"], []).append(x)
+        if x.get("i"):
+            industrias.setdefault(x["i"], []).append(x)
+    return {
+        "universo": {"n": len(fichas), "m": medianas(list(fichas.values()))},
+        "sectores": {s: {"n": len(l), "m": medianas(l)} for s, l in sorted(sectores.items()) if len(l) >= 5},
+        "industrias": {s: {"n": len(l), "m": medianas(l)} for s, l in sorted(industrias.items()) if len(l) >= 5},
+    }
